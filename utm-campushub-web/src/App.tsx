@@ -1,0 +1,56 @@
+import React, { useState } from 'react';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { Navbar } from './components/Navbar';
+import { LoginPage } from './pages/LoginPage';
+import { StudentPortalPage } from './pages/StudentPortalPage';
+import { AdminDashboardPage } from './pages/AdminDashboardPage';
+
+const MainShell: React.FC = () => {
+  const { user, loading } = useAuth();
+  const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
+
+  const notify = (msg: string, type: 'success' | 'error' = 'success') => {
+    setToast({ msg, type });
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">
+        Loading UTM CampusHub...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage />;
+  }
+
+  const isAdmin = user.role === 'CLUB_ADMIN' || user.role === 'SUPER_ADMIN';
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <Navbar />
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 max-w-sm">
+          <div
+            className={`rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-lg ${
+              toast.type === 'success' ? 'bg-slate-900' : 'bg-rose-700'
+            }`}
+          >
+            {toast.msg}
+          </div>
+        </div>
+      )}
+      {isAdmin ? <AdminDashboardPage notify={notify} /> : <StudentPortalPage notify={notify} />}
+    </div>
+  );
+};
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <MainShell />
+    </AuthProvider>
+  );
+}
