@@ -1,11 +1,12 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { authApi } from '../api/services';
-import { UserProfile } from '../types/api';
+import { RegisterRequest, UserProfile } from '../types/api';
 
 interface AuthContextType {
   user: UserProfile | null;
   loading: boolean;
   login: (matricNo: string, password: string) => Promise<void>;
+  register: (payload: RegisterRequest) => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -43,6 +44,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(res.user);
   };
 
+  const register = async (payload: RegisterRequest) => {
+    const res = await authApi.register(payload);
+    localStorage.setItem('campushub_access_token', res.accessToken);
+    localStorage.setItem('campushub_refresh_token', res.refreshToken);
+    setUser(res.user);
+  };
+
   const logout = async () => {
     try {
       await authApi.logout();
@@ -54,9 +62,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refreshProfile }}>
-      {children}
-    </AuthContext.Provider>
+      <AuthContext.Provider value={{ user, loading, login, register, logout, refreshProfile }}>
+        {children}
+      </AuthContext.Provider>
   );
 };
 

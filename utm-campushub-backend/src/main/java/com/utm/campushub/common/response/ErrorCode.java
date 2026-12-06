@@ -17,6 +17,8 @@ public enum ErrorCode {
     CREDIT_SCORE_LOW(4003, "Credit score is below the minimum requirement"),
     INVALID_BOOKING_STATE(4004, "Operation not allowed in current booking status"),
     ALREADY_IN_WAITLIST(4005, "You are already in the waitlist for this slot"),
+    MATRIC_ALREADY_EXISTS(4006, "This UTM matric number is already registered, please sign in"),
+    EMAIL_ALREADY_EXISTS(4007, "This UTM campus email is already registered"),
     INTERNAL_ERROR(500, "Unexpected internal server error");
 
     private final int code;

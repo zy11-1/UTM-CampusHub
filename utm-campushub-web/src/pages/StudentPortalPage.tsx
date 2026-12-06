@@ -1,17 +1,32 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Clock, MapPin, QrCode, Ticket, Award, RefreshCw, ListOrdered } from 'lucide-react';
+import {
+  Calendar,
+  Clock,
+  MapPin,
+  QrCode,
+  RefreshCw,
+  CheckCircle2,
+  XCircle,
+  Users,
+  History,
+  Sparkles,
+} from 'lucide-react';
 import { bookingApi, creditApi, resourceApi } from '../api/services';
-import { useAuth } from '../context/AuthContext';
 import { BookingItem, CreditLogItem, ResourceItem, WaitlistItem } from '../types/api';
+import { useAuth } from '../context/AuthContext';
+import { useI18n } from '../i18n/LanguageContext';
 
 interface Props {
   notify: (msg: string, type?: 'success' | 'error') => void;
 }
 
 export const StudentPortalPage: React.FC<Props> = ({ notify }) => {
-  const { refreshProfile } = useAuth();
-  const [activeTab, setActiveTab] = useState<'BROWSE' | 'BOOKINGS' | 'CREDITS'>('BROWSE');
-  const [filterType, setFilterType] = useState<string>('ALL');
+  const { user, refreshProfile } = useAuth();
+  const { t } = useI18n();
+
+  const [activeTab, setActiveTab] = useState<'browse' | 'bookings' | 'credits'>('browse');
+  const [selectedType, setSelectedType] = useState<string>('ALL');
+
   const [resources, setResources] = useState<ResourceItem[]>([]);
   const [bookings, setBookings] = useState<BookingItem[]>([]);
   const [waitlist, setWaitlist] = useState<WaitlistItem[]>([]);
@@ -20,17 +35,16 @@ export const StudentPortalPage: React.FC<Props> = ({ notify }) => {
 
   const loadAll = async () => {
     try {
-      const [resList, myBk, myWl, logs] = await Promise.all([
-        resourceApi.list(filterType),
+      const [resList, myB, myW, myC] = await Promise.all([
+        resourceApi.list(selectedType),
         bookingApi.myBookings(),
         bookingApi.myWaitlist(),
-        creditApi.myLogs()
+        creditApi.myLogs(),
       ]);
       setResources(resList);
-      setBookings(myBk);
-      setWaitlist(myWl);
-      setCreditLogs(logs);
-      await refreshProfile();
+      setBookings(myB);
+      setWaitlist(myW);
+      setCreditLogs(myC);
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Failed to load data', 'error');
     }
@@ -38,14 +52,14 @@ export const StudentPortalPage: React.FC<Props> = ({ notify }) => {
 
   useEffect(() => {
     loadAll();
-  }, [filterType]);
+  }, [selectedType]);
 
   const handleBook = async (slotId: number) => {
     setBusySlotId(slotId);
     try {
-      const booking = await bookingApi.create(slotId);
-      notify(`Confirmed! Booking No: ${booking.bookingNo}`, 'success');
-      await loadAll();
+      await bookingApi.create(slotId);
+      notify(t.student.toastBooked, 'success');
+      await Promise.all([loadAll(), refreshProfile()]);
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Booking failed', 'error');
     } finally {
@@ -57,7 +71,7 @@ export const StudentPortalPage: React.FC<Props> = ({ notify }) => {
     setBusySlotId(slotId);
     try {
       await bookingApi.joinWaitlist(slotId);
-      notify('Joined FIFO waitlist! You will be auto-promoted when a slot opens.', 'success');
+      notify(t.student.toastWaitlisted, 'success');
       await loadAll();
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Waitlist failed', 'error');
@@ -69,264 +83,329 @@ export const StudentPortalPage: React.FC<Props> = ({ notify }) => {
   const handleCancel = async (bookingId: number) => {
     try {
       await bookingApi.cancel(bookingId);
-      notify('Booking cancelled & quota returned to pool', 'success');
-      await loadAll();
+      notify(t.student.toastCancelled, 'success');
+      await Promise.all([loadAll(), refreshProfile()]);
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Cancel failed', 'error');
     }
   };
 
+  const categories = ['ALL', 'VENUE', 'EQUIPMENT', 'EVENT', 'CARPOOL'] as const;
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6">
-      {/* Top Tabs */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2 rounded-xl bg-slate-200/70 p-1">
-          <button
-            onClick={() => setActiveTab('BROWSE')}
-            className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
-              activeTab === 'BROWSE' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Explore Campus Resources
-          </button>
-          <button
-            onClick={() => setActiveTab('BOOKINGS')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
-              activeTab === 'BOOKINGS' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Ticket className="h-3.5 w-3.5" />
-            My Bookings & Waitlist ({bookings.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('CREDITS')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
-              activeTab === 'CREDITS' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Award className="h-3.5 w-3.5" />
-            Credit Score Ledger
-          </button>
-        </div>
-
-        <button
-          onClick={loadAll}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Sync Live State
-        </button>
-      </div>
-
-      {activeTab === 'BROWSE' && (
-        <>
-          <div className="mb-5 flex flex-wrap gap-2">
-            {['ALL', 'VENUE', 'EQUIPMENT', 'EVENT'].map((type) => (
-              <button
-                key={type}
-                onClick={() => setFilterType(type)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                  filterType === type
-                    ? 'bg-rose-900 text-white'
-                    : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        {/* Top Navigation Tabs */}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm">
+            <button
+                type="button"
+                onClick={() => setActiveTab('browse')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                    activeTab === 'browse' ? 'bg-rose-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
                 }`}
-              >
-                {type}
-              </button>
-            ))}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {t.student.tabBrowse}
+            </button>
+            <button
+                type="button"
+                onClick={() => setActiveTab('bookings')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                    activeTab === 'bookings' ? 'bg-rose-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              {t.student.tabBookings} ({bookings.length + waitlist.length})
+            </button>
+            <button
+                type="button"
+                onClick={() => setActiveTab('credits')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                    activeTab === 'credits' ? 'bg-rose-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              {t.student.tabCredits}
+            </button>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            {resources.map((res) => (
-              <div key={res.id} className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div>
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="rounded-md bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
-                      {res.resourceType}
-                    </span>
-                    <span className="text-xs text-slate-500">Min Credit: {res.minCredit}</span>
-                  </div>
-                  <h3 className="text-base font-bold text-slate-900">{res.title}</h3>
-                  <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
-                    <MapPin className="h-3.5 w-3.5" />
-                    {res.location}
-                  </p>
+          <button
+              type="button"
+              onClick={loadAll}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            {t.common.refresh}
+          </button>
+        </div>
 
-                  {Object.keys(res.attributes || {}).length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {Object.entries(res.attributes).map(([k, v]) => (
-                        <span key={k} className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
-                          {k}: <strong>{String(v)}</strong>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
-                  {res.slots.map((slot) => {
-                    const soldOut = slot.availableQuota <= 0;
-                    return (
-                      <div
-                        key={slot.id}
-                        className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 text-xs"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2 font-semibold text-slate-800">
-                            <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                            <span>{slot.slotDate}</span>
-                            <Clock className="ml-1 h-3.5 w-3.5 text-slate-400" />
-                            <span>
-                              {slot.startTime.slice(0, 5)} - {slot.endTime.slice(0, 5)}
-                            </span>
-                          </div>
-                          <div className="mt-0.5 text-[11px] text-slate-500">
-                            Remaining Quota:{' '}
-                            <strong className={soldOut ? 'text-rose-600' : 'text-emerald-700'}>
-                              {slot.availableQuota} / {slot.totalQuota}
-                            </strong>
-                          </div>
-                        </div>
-
-                        {soldOut ? (
-                          <button
-                            disabled={busySlotId === slot.id}
-                            onClick={() => handleWaitlist(slot.id)}
-                            className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-white hover:bg-amber-600 disabled:opacity-50"
-                          >
-                            Join Waitlist
-                          </button>
-                        ) : (
-                          <button
-                            disabled={busySlotId === slot.id}
-                            onClick={() => handleBook(slot.id)}
-                            className="rounded-lg bg-rose-900 px-3.5 py-1.5 font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
-                          >
-                            Book Now
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
-      {activeTab === 'BOOKINGS' && (
-        <div className="grid gap-6 lg:grid-cols-3">
-          <div className="space-y-3 lg:col-span-2">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">My Booking Passes</h2>
-            {bookings.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-                No bookings yet. Explore campus resources to reserve a slot.
-              </div>
-            ) : (
-              bookings.map((bk) => (
-                <div key={bk.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-slate-500">{bk.bookingNo}</span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                            bk.status === 'CONFIRMED'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : bk.status === 'CHECKED_IN'
-                              ? 'bg-indigo-50 text-indigo-700'
-                              : bk.status === 'NO_SHOW'
-                              ? 'bg-rose-50 text-rose-700'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          {bk.status}
-                        </span>
-                      </div>
-                      <h3 className="mt-1 font-bold text-slate-900">{bk.resourceTitle}</h3>
-                      <p className="text-xs text-slate-500">
-                        {bk.slotDate} · {bk.startTime?.slice(0, 5)} - {bk.endTime?.slice(0, 5)} · {bk.resourceLocation}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-col items-end gap-2">
-                      <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-800">
-                        <QrCode className="h-4 w-4 text-rose-800" />
-                        {bk.qrToken}
-                      </div>
-                      {bk.status === 'CONFIRMED' && (
-                        <button
-                          onClick={() => handleCancel(bk.id)}
-                          className="text-xs font-medium text-rose-600 hover:underline"
-                        >
-                          Cancel Booking
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          <div className="space-y-3">
-            <h2 className="flex items-center gap-1.5 text-sm font-bold uppercase tracking-wider text-slate-500">
-              <ListOrdered className="h-4 w-4" /> FIFO Waitlist Queue
-            </h2>
-            {waitlist.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
-                Not queued on any waitlist.
-              </div>
-            ) : (
-              waitlist.map((wl) => (
-                <div key={wl.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                        wl.status === 'PROMOTED' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
-                      }`}
+        {/* TAB 1: Browse Campus Resources */}
+        {activeTab === 'browse' && (
+            <div>
+              <div className="mb-5 flex flex-wrap gap-2">
+                {categories.map((cat) => (
+                    <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedType(cat)}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                            selectedType === cat
+                                ? 'bg-slate-900 text-white'
+                                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                        }`}
                     >
-                      {wl.status}
-                    </span>
-                    <span className="text-[11px] text-slate-400">#{wl.id}</span>
-                  </div>
-                  <p className="mt-1.5 text-sm font-bold text-slate-900">{wl.resourceTitle}</p>
-                  <p className="text-xs text-slate-500">
-                    {wl.slotDate} · {wl.startTime?.slice(0, 5)} - {wl.endTime?.slice(0, 5)}
-                  </p>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
+                      {cat === 'ALL' ? t.common.all : t.common.resourceType[cat]}
+                    </button>
+                ))}
+              </div>
 
-      {activeTab === 'CREDITS' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="mb-4 text-base font-bold text-slate-900">Credit Score Audit Trail</h2>
-          {creditLogs.length === 0 ? (
-            <p className="text-sm text-slate-500">No credit deductions or bonuses recorded yet. Default score is 100.</p>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {creditLogs.map((log) => (
-                <div key={log.id} className="flex items-center justify-between py-3 text-sm">
-                  <div>
-                    <p className="font-medium text-slate-800">{log.reason}</p>
-                    <p className="text-xs text-slate-400">{new Date(log.createdAt).toLocaleString()}</p>
+              {resources.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">
+                    {t.student.noResources}
                   </div>
-                  <div className="text-right">
-                    <span className={`font-bold ${log.delta >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                      {log.delta >= 0 ? `+${log.delta}` : log.delta}
-                    </span>
-                    <p className="text-xs text-slate-500">Balance: {log.balanceAfter}</p>
+              ) : (
+                  <div className="grid gap-5 md:grid-cols-2">
+                    {resources.map((res) => {
+                      const lowCredit = (user?.creditScore ?? 100) < res.minCredit;
+                      return (
+                          <div
+                              key={res.id}
+                              className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md"
+                          >
+                            <div>
+                              <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-900">
+                          {t.common.resourceType[res.resourceType]}
+                        </span>
+                                <span className="text-[11px] font-medium text-slate-500">
+                          {t.student.minCreditReq}: <strong>{res.minCredit}</strong> · {t.student.maxPerUser}:{' '}
+                                  <strong>{res.maxPerUser}</strong>
+                        </span>
+                              </div>
+
+                              <h3 className="text-base font-bold text-slate-900">{res.title}</h3>
+                              <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                                <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                                {res.location}
+                              </p>
+
+                              {Object.keys(res.attributes || {}).length > 0 && (
+                                  <div className="mt-3 flex flex-wrap gap-1.5">
+                                    {Object.entries(res.attributes).map(([k, v]) => (
+                                        <span
+                                            key={k}
+                                            className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600"
+                                        >
+                              {k}: {String(v)}
+                            </span>
+                                    ))}
+                                  </div>
+                              )}
+                            </div>
+
+                            <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4">
+                              {res.slots.map((slot) => {
+                                const isFull = slot.availableQuota <= 0;
+                                const isBusy = busySlotId === slot.id;
+                                return (
+                                    <div
+                                        key={slot.id}
+                                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5"
+                                    >
+                                      <div className="space-y-0.5 text-xs">
+                                        <div className="flex items-center gap-2 font-semibold text-slate-800">
+                                          <Calendar className="h-3.5 w-3.5 text-rose-800" />
+                                          {slot.slotDate}
+                                          <Clock className="ml-1 h-3.5 w-3.5 text-slate-400" />
+                                          {slot.startTime.slice(0, 5)} - {slot.endTime.slice(0, 5)}
+                                        </div>
+                                        <div className="text-[11px]">
+                                          {isFull ? (
+                                              <span className="font-semibold text-amber-700">{t.student.fullQuota}</span>
+                                          ) : (
+                                              <span className="font-semibold text-emerald-700">
+                                    {slot.availableQuota} / {slot.totalQuota} {t.student.quotaLeft}
+                                  </span>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      {lowCredit ? (
+                                          <span className="rounded-lg bg-rose-100 px-3 py-1.5 text-xs font-semibold text-rose-800">
+                                {t.student.creditTooLow}
+                              </span>
+                                      ) : isFull ? (
+                                          <button
+                                              type="button"
+                                              disabled={isBusy}
+                                              onClick={() => handleWaitlist(slot.id)}
+                                              className="rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-amber-500 disabled:opacity-50"
+                                          >
+                                            {isBusy ? t.student.joining : t.student.joinWaitlist}
+                                          </button>
+                                      ) : (
+                                          <button
+                                              type="button"
+                                              disabled={isBusy}
+                                              onClick={() => handleBook(slot.id)}
+                                              className="rounded-xl bg-rose-900 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-rose-800 disabled:opacity-50"
+                                          >
+                                            {isBusy ? t.student.booking : t.student.bookNow}
+                                          </button>
+                                      )}
+                                    </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                      );
+                    })}
                   </div>
-                </div>
-              ))}
+              )}
             </div>
-          )}
-        </div>
-      )}
-    </div>
+        )}
+
+        {/* TAB 2: My Bookings & Waitlist */}
+        {activeTab === 'bookings' && (
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="space-y-3 lg:col-span-2">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-slate-700">
+                  {t.student.myBookingsTitle}
+                </h2>
+                {bookings.length === 0 ? (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+                      {t.student.noBookings}
+                    </div>
+                ) : (
+                    bookings.map((b) => (
+                        <div
+                            key={b.id}
+                            className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-slate-500">{b.bookingNo}</span>
+                              <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                      b.status === 'CONFIRMED'
+                                          ? 'bg-emerald-100 text-emerald-800'
+                                          : b.status === 'CHECKED_IN'
+                                              ? 'bg-blue-100 text-blue-800'
+                                              : 'bg-slate-100 text-slate-600'
+                                  }`}
+                              >
+                        {t.common.status[b.status]}
+                      </span>
+                            </div>
+                            <h3 className="text-sm font-bold text-slate-900">{b.resourceTitle}</h3>
+                            <p className="text-xs text-slate-500">
+                              {b.slotDate} · {b.startTime.slice(0, 5)} - {b.endTime.slice(0, 5)} · {b.resourceLocation}
+                            </p>
+                            <div className="pt-1 font-mono text-[11px] text-rose-900">
+                              {t.student.qrTokenLabel}: <strong>{b.qrToken}</strong>
+                            </div>
+                          </div>
+
+                          {b.status === 'CONFIRMED' && (
+                              <button
+                                  type="button"
+                                  onClick={() => handleCancel(b.id)}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                                {t.student.cancelBooking}
+                              </button>
+                          )}
+                        </div>
+                    ))
+                )}
+              </div>
+
+              <div className="space-y-3">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-slate-700">
+                  {t.student.myWaitlistTitle}
+                </h2>
+                <p className="text-xs text-slate-500">{t.student.waitlistHint}</p>
+                {waitlist.length === 0 ? (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+                      {t.student.noWaitlist}
+                    </div>
+                ) : (
+                    waitlist.map((w) => (
+                        <div
+                            key={w.id}
+                            className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 text-xs"
+                        >
+                          <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 font-bold text-amber-900">
+                      <Users className="h-3.5 w-3.5" />
+                      {t.common.status[w.status]}
+                    </span>
+                            <span className="text-[11px] text-slate-500">{w.slotDate}</span>
+                          </div>
+                          <p className="mt-1.5 font-bold text-slate-900">{w.resourceTitle}</p>
+                          <p className="mt-0.5 text-slate-600">
+                            {w.startTime.slice(0, 5)} - {w.endTime.slice(0, 5)}
+                          </p>
+                        </div>
+                    ))
+                )}
+              </div>
+            </div>
+        )}
+
+        {/* TAB 3: Credit Score Ledger */}
+        {activeTab === 'credits' && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">{t.student.creditLedgerTitle}</h2>
+                  <p className="text-xs text-slate-500">{t.student.creditLedgerDesc}</p>
+                </div>
+                <div className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  {t.common.creditLabel}: {user?.creditScore ?? 100} {t.common.creditsUnit}
+                </div>
+              </div>
+
+              {creditLogs.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-slate-500">{t.student.noCreditLogs}</p>
+              ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-2.5 font-semibold">{t.student.colReason}</th>
+                        <th className="py-2.5 font-semibold">{t.student.colChange}</th>
+                        <th className="py-2.5 font-semibold">{t.student.colBalance}</th>
+                        <th className="py-2.5 font-semibold">{t.student.colTime}</th>
+                      </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                      {creditLogs.map((log) => (
+                          <tr key={log.id}>
+                            <td className="py-3 font-medium text-slate-800">{log.reason}</td>
+                            <td
+                                className={`py-3 font-bold ${
+                                    log.delta >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                                }`}
+                            >
+                              {log.delta >= 0 ? `+${log.delta}` : log.delta}
+                            </td>
+                            <td className="py-3 font-mono font-semibold text-slate-700">
+                              {log.balanceAfter}
+                            </td>
+                            <td className="py-3 text-slate-400">
+                              {new Date(log.createdAt).toLocaleString()}
+                            </td>
+                          </tr>
+                      ))}
+                      </tbody>
+                    </table>
+                  </div>
+              )}
+            </div>
+        )}
+      </main>
   );
 };

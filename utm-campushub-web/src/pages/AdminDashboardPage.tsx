@@ -1,32 +1,50 @@
 import React, { useEffect, useState } from 'react';
-import { PlusCircle, QrCode, AlertTriangle, CheckCircle2, RefreshCw, Plus } from 'lucide-react';
+import {
+  PlusCircle,
+  RefreshCw,
+  QrCode,
+  CheckCircle2,
+  AlertTriangle,
+  Layers,
+} from 'lucide-react';
 import { bookingApi, resourceApi } from '../api/services';
 import { BookingItem, ResourceItem } from '../types/api';
+import { useI18n } from '../i18n/LanguageContext';
 
 interface Props {
   notify: (msg: string, type?: 'success' | 'error') => void;
 }
 
 export const AdminDashboardPage: React.FC<Props> = ({ notify }) => {
-  const [resources, setResources] = useState<ResourceItem[]>([]);
-  const [allBookings, setAllBookings] = useState<BookingItem[]>([]);
-  const [qrInput, setQrInput] = useState('');
+  const { t } = useI18n();
 
-  // Create resource form state
-  const [resourceType, setResourceType] = useState('VENUE');
-  const [title, setTitle] = useState('');
-  const [location, setLocation] = useState('');
-  const [totalQuota, setTotalQuota] = useState(5);
-  const [minCredit, setMinCredit] = useState(60);
-  const [slotDate, setSlotDate] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 10));
-  const [startTime, setStartTime] = useState('10:00');
-  const [endTime, setEndTime] = useState('12:00');
+  const [resources, setResources] = useState<ResourceItem[]>([]);
+  const [bookings, setBookings] = useState<BookingItem[]>([]);
+  const [qrInput, setQrInput] = useState('');
+  const [creating, setCreating] = useState(false);
+
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+
+  const [form, setForm] = useState({
+    resourceType: 'VENUE',
+    title: '',
+    location: '',
+    slotDate: tomorrow,
+    startTime: '14:00',
+    endTime: '16:00',
+    totalQuota: 4,
+    minCredit: 60,
+    attrsJson: '{"aircond": true}',
+  });
 
   const loadData = async () => {
     try {
-      const [resList, bks] = await Promise.all([resourceApi.list(), bookingApi.allBookings()]);
+      const [resList, allB] = await Promise.all([
+        resourceApi.list(),
+        bookingApi.allBookings(),
+      ]);
       setResources(resList);
-      setAllBookings(bks);
+      setBookings(allB);
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Failed to load admin data', 'error');
     }
@@ -38,45 +56,58 @@ export const AdminDashboardPage: React.FC<Props> = ({ notify }) => {
 
   const handleCreateResource = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCreating(true);
     try {
+      const parsedAttrs = form.attrsJson.trim() ? JSON.parse(form.attrsJson) : {};
       await resourceApi.create({
-        resourceType,
-        title,
-        location,
+        resourceType: form.resourceType,
+        title: form.title.trim(),
+        location: form.location.trim(),
         maxPerUser: 1,
-        minCredit,
-        attributes: { managedBy: 'UTM Club Admin', autoPrewarmedRedis: true },
-        slotDate,
-        startTime: `${startTime}:00`,
-        endTime: `${endTime}:00`,
-        totalQuota
+        minCredit: Number(form.minCredit),
+        attributes: parsedAttrs,
+        slotDate: form.slotDate,
+        startTime: form.startTime,
+        endTime: form.endTime,
+        totalQuota: Number(form.totalQuota),
       });
-      notify('Resource published & Redis stock counter pre-warmed!', 'success');
-      setTitle('');
-      setLocation('');
+      notify(t.admin.toastCreated, 'success');
+      setForm({ ...form, title: '', location: '' });
       await loadData();
     } catch (err: unknown) {
-      notify(err instanceof Error ? err.message : 'Failed to publish resource', 'error');
+      notify(err instanceof Error ? err.message : 'Create failed', 'error');
+    } finally {
+      setCreating(false);
     }
   };
 
   const handleRestock = async (slotId: number) => {
     try {
       await resourceApi.restockSlot(slotId, 1);
-      notify('Added +1 quota! FIFO waitlist auto-promotion triggered if users were waiting.', 'success');
+      notify(t.admin.toastRestocked, 'success');
       await loadData();
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Restock failed', 'error');
     }
   };
 
-  const handleCheckIn = async (tokenToVerify?: string) => {
-    const target = (tokenToVerify || qrInput).trim();
-    if (!target) return;
+  const handleQrCheckIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qrInput.trim()) return;
     try {
-      const res = await bookingApi.checkInByQr(target);
-      notify(`Checked in ${res.userMatricNo} (${res.bookingNo})!`, 'success');
+      await bookingApi.checkInByQr(qrInput.trim());
+      notify(t.admin.toastCheckedIn, 'success');
       setQrInput('');
+      await loadData();
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : 'Check-in failed', 'error');
+    }
+  };
+
+  const handleCheckInRow = async (qrToken: string) => {
+    try {
+      await bookingApi.checkInByQr(qrToken);
+      notify(t.admin.toastCheckedIn, 'success');
       await loadData();
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Check-in failed', 'error');
@@ -85,235 +116,293 @@ export const AdminDashboardPage: React.FC<Props> = ({ notify }) => {
 
   const handleNoShow = async (bookingId: number) => {
     try {
-      const res = await bookingApi.markNoShow(bookingId);
-      notify(`Marked ${res.bookingNo} as NO_SHOW (-15 credit penalty applied)`, 'success');
+      await bookingApi.markNoShow(bookingId);
+      notify(t.admin.toastNoShow, 'success');
       await loadData();
     } catch (err: unknown) {
-      notify(err instanceof Error ? err.message : 'Action failed', 'error');
+      notify(err instanceof Error ? err.message : 'Operation failed', 'error');
     }
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Club & Facility Admin Console</h1>
-          <p className="text-xs text-slate-500">Manage resources, release waitlist slots, and verify student QR passes</p>
-        </div>
-        <button
-          onClick={loadData}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
-        </button>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Publish Resource Form */}
-        <form onSubmit={handleCreateResource} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-            <PlusCircle className="h-4 w-4 text-rose-800" /> Publish New Resource & Slot
-          </h2>
-
+      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <label className="block text-xs font-medium text-slate-600">Resource Type</label>
-            <select
-              value={resourceType}
-              onChange={(e) => setResourceType(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-            >
-              <option value="VENUE">VENUE (Sports / Library)</option>
-              <option value="EQUIPMENT">EQUIPMENT (Lab / Camera)</option>
-              <option value="EVENT">EVENT (Talk / Workshop)</option>
-            </select>
+            <h1 className="text-xl font-bold text-slate-900">{t.admin.title}</h1>
+            <p className="text-xs text-slate-500">{t.admin.subtitle}</p>
           </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600">Title</label>
-            <input
-              type="text"
-              placeholder="e.g. N28 Robotics Lab Soldering Station"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600">Location</label>
-            <input
-              type="text"
-              placeholder="e.g. Faculty of Computing, Block N28"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-xs font-medium text-slate-600">Total Quota</label>
-              <input
-                type="number"
-                min={1}
-                value={totalQuota}
-                onChange={(e) => setTotalQuota(Number(e.target.value))}
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600">Min Credit</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={minCredit}
-                onChange={(e) => setMinCredit(Number(e.target.value))}
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600">Slot Date</label>
-            <input
-              type="date"
-              value={slotDate}
-              onChange={(e) => setSlotDate(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-xs font-medium text-slate-600">Start Time</label>
-              <input
-                type="time"
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600">End Time</label>
-              <input
-                type="time"
-                value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              />
-            </div>
-          </div>
-
           <button
-            type="submit"
-            className="w-full rounded-xl bg-rose-900 py-2.5 text-xs font-semibold text-white hover:bg-rose-800"
+              type="button"
+              onClick={loadData}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
           >
-            Publish & Warm Redis Cache
+            <RefreshCw className="h-3.5 w-3.5" />
+            {t.common.refresh}
           </button>
-        </form>
+        </div>
 
-        {/* Slot Inventory & QR Scanner */}
-        <div className="space-y-6 lg:col-span-2">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
-              <QrCode className="h-4 w-4 text-indigo-700" /> QR Check-In Verification
+        <div className="grid gap-6 lg:grid-cols-2">
+          {/* Left: Publish New Resource */}
+          <form
+              onSubmit={handleCreateResource}
+              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+          >
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <PlusCircle className="h-4 w-4 text-rose-800" />
+              {t.admin.createTitle}
             </h2>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="Paste student QR token (e.g. QR-9F8A...)"
-                value={qrInput}
-                onChange={(e) => setQrInput(e.target.value)}
-                className="flex-1 rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
-              />
-              <button
-                onClick={() => handleCheckIn()}
-                className="rounded-xl bg-indigo-700 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-600"
-              >
-                Verify Check-In
-              </button>
-            </div>
-          </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-3 text-sm font-bold text-slate-900">Live Slot Inventories (Release Quota / Trigger Waitlist)</h2>
-            <div className="space-y-2">
-              {resources.map((res) =>
-                res.slots.map((slot) => (
-                  <div
-                    key={slot.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-3.5 py-2.5 text-xs"
-                  >
-                    <div>
-                      <span className="font-bold text-slate-900">{res.title}</span>
-                      <p className="text-slate-500">
-                        {slot.slotDate} · {slot.startTime.slice(0, 5)}-{slot.endTime.slice(0, 5)}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-mono font-semibold text-slate-700">
-                        Quota: {slot.availableQuota}/{slot.totalQuota}
-                      </span>
-                      <button
-                        onClick={() => handleRestock(slot.id)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-500"
-                      >
-                        <Plus className="h-3.5 w-3.5" /> +1 Release
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-3 text-sm font-bold text-slate-900">All Campus Bookings</h2>
-            <div className="space-y-2">
-              {allBookings.map((bk) => (
-                <div
-                  key={bk.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 px-3.5 py-2.5 text-xs"
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">{t.admin.fieldType}</label>
+                <select
+                    value={form.resourceType}
+                    onChange={(e) => setForm({ ...form, resourceType: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2"
                 >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-slate-700">{bk.bookingNo}</span>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
-                        {bk.userMatricNo}
-                      </span>
-                      <span className="font-bold text-indigo-700">{bk.status}</span>
-                    </div>
-                    <p className="mt-0.5 text-slate-500">
-                      {bk.resourceTitle} · QR: <code className="font-mono">{bk.qrToken}</code>
-                    </p>
-                  </div>
+                  <option value="VENUE">{t.common.resourceType.VENUE}</option>
+                  <option value="EQUIPMENT">{t.common.resourceType.EQUIPMENT}</option>
+                  <option value="EVENT">{t.common.resourceType.EVENT}</option>
+                  <option value="CARPOOL">{t.common.resourceType.CARPOOL}</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">{t.admin.fieldDate}</label>
+                <input
+                    type="date"
+                    value={form.slotDate}
+                    onChange={(e) => setForm({ ...form, slotDate: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                    required
+                />
+              </div>
+            </div>
 
-                  {bk.status === 'CONFIRMED' && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleCheckIn(bk.qrToken)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700 hover:bg-emerald-100"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Check-In
-                      </button>
-                      <button
-                        onClick={() => handleNoShow(bk.id)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100"
-                      >
-                        <AlertTriangle className="h-3.5 w-3.5" /> No-Show (-15)
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">{t.admin.fieldTitle}</label>
+                <input
+                    type="text"
+                    value={form.title}
+                    onChange={(e) => setForm({ ...form, title: e.target.value })}
+                    placeholder="e.g. N28 Robotics Lab Bench"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                    required
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">{t.admin.fieldLocation}</label>
+                <input
+                    type="text"
+                    value={form.location}
+                    onChange={(e) => setForm({ ...form, location: e.target.value })}
+                    placeholder="e.g. Faculty of Computing, Skudai"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                    required
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">{t.admin.fieldStart}</label>
+                <input
+                    type="time"
+                    value={form.startTime}
+                    onChange={(e) => setForm({ ...form, startTime: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2"
+                    required
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">{t.admin.fieldEnd}</label>
+                <input
+                    type="time"
+                    value={form.endTime}
+                    onChange={(e) => setForm({ ...form, endTime: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2"
+                    required
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">{t.admin.fieldQuota}</label>
+                <input
+                    type="number"
+                    min={1}
+                    value={form.totalQuota}
+                    onChange={(e) => setForm({ ...form, totalQuota: Number(e.target.value) })}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2"
+                    required
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">{t.admin.fieldMinCredit}</label>
+                <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={form.minCredit}
+                    onChange={(e) => setForm({ ...form, minCredit: Number(e.target.value) })}
+                    className="w-full rounded-xl border border-slate-300 px-2.5 py-2"
+                    required
+                />
+              </div>
+            </div>
+
+            <div className="text-xs">
+              <label className="mb-1 block font-semibold text-slate-600">{t.admin.fieldAttrs}</label>
+              <input
+                  type="text"
+                  value={form.attrsJson}
+                  onChange={(e) => setForm({ ...form, attrsJson: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
+              />
+            </div>
+
+            <button
+                type="submit"
+                disabled={creating}
+                className="w-full rounded-xl bg-rose-900 py-2.5 text-xs font-semibold text-white shadow hover:bg-rose-800 disabled:opacity-50"
+            >
+              {creating ? t.admin.creating : t.admin.btnCreate}
+            </button>
+          </form>
+
+          {/* Right: Live Inventories + QR Check-in */}
+          <div className="space-y-5">
+            <form
+                onSubmit={handleQrCheckIn}
+                className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+            >
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
+                <QrCode className="h-4 w-4 text-emerald-700" />
+                {t.admin.qrTitle}
+              </h2>
+              <div className="flex gap-2">
+                <input
+                    type="text"
+                    value={qrInput}
+                    onChange={(e) => setQrInput(e.target.value)}
+                    placeholder={t.admin.qrPlaceholder}
+                    className="flex-1 rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
+                />
+                <button
+                    type="submit"
+                    className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-600"
+                >
+                  {t.admin.btnVerifyQr}
+                </button>
+              </div>
+            </form>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <Layers className="h-4 w-4 text-rose-800" />
+                {t.admin.inventoryTitle}
+              </h2>
+              <p className="mb-3 mt-0.5 text-[11px] text-slate-500">{t.admin.inventoryHint}</p>
+              <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
+                {resources.map((res) =>
+                    res.slots.map((slot) => (
+                        <div
+                            key={slot.id}
+                            className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <p className="font-bold text-slate-800">{res.title}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {slot.slotDate} · {slot.startTime.slice(0, 5)}-{slot.endTime.slice(0, 5)} ·{' '}
+                              <strong className="text-rose-900">
+                                {slot.availableQuota}/{slot.totalQuota}
+                              </strong>
+                            </p>
+                          </div>
+                          <button
+                              type="button"
+                              onClick={() => handleRestock(slot.id)}
+                              className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-700"
+                          >
+                            {t.admin.btnRestock}
+                          </button>
+                        </div>
+                    ))
+                )}
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </div>
+
+        {/* Bottom: All Campus Bookings Table */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-4 text-sm font-bold text-slate-900">{t.admin.bookingsTitle}</h2>
+          {bookings.length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-500">{t.admin.noBookings}</p>
+          ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="py-2.5 font-semibold">{t.admin.colBookingNo}</th>
+                    <th className="py-2.5 font-semibold">{t.admin.colStudent}</th>
+                    <th className="py-2.5 font-semibold">{t.admin.colResource}</th>
+                    <th className="py-2.5 font-semibold">{t.admin.colSlot}</th>
+                    <th className="py-2.5 font-semibold">{t.admin.colStatus}</th>
+                    <th className="py-2.5 font-semibold">{t.admin.colActions}</th>
+                  </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                  {bookings.map((b) => (
+                      <tr key={b.id}>
+                        <td className="py-3 font-mono font-semibold text-slate-700">{b.bookingNo}</td>
+                        <td className="py-3 font-mono font-bold text-slate-900">{b.userMatricNo}</td>
+                        <td className="py-3 font-medium text-slate-800">{b.resourceTitle}</td>
+                        <td className="py-3 text-slate-500">
+                          {b.slotDate} {b.startTime.slice(0, 5)}-{b.endTime.slice(0, 5)}
+                        </td>
+                        <td className="py-3">
+                      <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              b.status === 'CONFIRMED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : b.status === 'CHECKED_IN'
+                                      ? 'bg-blue-100 text-blue-800'
+                                      : b.status === 'NO_SHOW'
+                                          ? 'bg-rose-100 text-rose-800'
+                                          : 'bg-slate-100 text-slate-600'
+                          }`}
+                      >
+                        {t.common.status[b.status]}
+                      </span>
+                        </td>
+                        <td className="py-3">
+                          {b.status === 'CONFIRMED' && (
+                              <div className="flex gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => handleCheckInRow(b.qrToken)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                                >
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  {t.admin.btnCheckIn}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => handleNoShow(b.id)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                >
+                                  <AlertTriangle className="h-3 w-3" />
+                                  {t.admin.btnNoShow}
+                                </button>
+                              </div>
+                          )}
+                        </td>
+                      </tr>
+                  ))}
+                  </tbody>
+                </table>
+              </div>
+          )}
+        </div>
+      </main>
   );
 };

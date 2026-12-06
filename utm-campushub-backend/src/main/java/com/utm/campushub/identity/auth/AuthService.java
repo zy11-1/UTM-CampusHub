@@ -2,15 +2,19 @@ package com.utm.campushub.identity.auth;
 
 import com.utm.campushub.common.exception.BizException;
 import com.utm.campushub.common.response.ErrorCode;
+import com.utm.campushub.credit.domain.CreditLog;
+import com.utm.campushub.credit.repository.CreditLogRepository;
 import com.utm.campushub.identity.auth.AuthDtos.*;
 import com.utm.campushub.identity.security.JwtService;
 import com.utm.campushub.identity.user.User;
 import com.utm.campushub.identity.user.UserRepository;
 import io.jsonwebtoken.Claims;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 
@@ -19,6 +23,7 @@ import java.time.Duration;
 public class AuthService {
 
     private final UserRepository userRepository;
+    private final CreditLogRepository creditLogRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final StringRedisTemplate redisTemplate;
@@ -33,24 +38,41 @@ public class AuthService {
         return issueTokens(user);
     }
 
+    @Transactional
     public TokenResponse register(RegisterRequest req) {
         String matric = req.matricNo().trim().toUpperCase();
+        String email = req.email().trim().toLowerCase();
+
         if (userRepository.existsByMatricNo(matric)) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "Matric number already registered");
+            throw new BizException(ErrorCode.MATRIC_ALREADY_EXISTS);
         }
-        if (userRepository.existsByEmail(req.email().trim().toLowerCase())) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "Email already registered");
+        if (userRepository.existsByEmail(email)) {
+            throw new BizException(ErrorCode.EMAIL_ALREADY_EXISTS);
         }
 
         User user = User.builder()
                 .matricNo(matric)
-                .email(req.email().trim().toLowerCase())
+                .email(email)
                 .fullName(req.fullName().trim())
                 .passwordHash(passwordEncoder.encode(req.password()))
                 .role("STUDENT")
                 .creditScore(100)
+                .status("ACTIVE")
                 .build();
-        userRepository.save(user);
+
+        try {
+            user = userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException ex) {
+            throw new BizException(ErrorCode.MATRIC_ALREADY_EXISTS);
+        }
+
+        creditLogRepository.save(CreditLog.builder()
+                .userId(user.getId())
+                .delta(100)
+                .balanceAfter(100)
+                .reason("Initial credit allocation upon UTM student registration")
+                .build());
+
         return issueTokens(user);
     }
 

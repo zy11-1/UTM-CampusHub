@@ -6,6 +6,13 @@ export interface ApiResponse<T> {
   traceId: string;
 }
 
+export interface RegisterRequest {
+  matricNo: string;
+  email: string;
+  fullName: string;
+  password: string;
+}
+
 export interface UserProfile {
   id: number;
   matricNo: string;

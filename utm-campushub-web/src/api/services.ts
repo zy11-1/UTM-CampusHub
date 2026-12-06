@@ -3,6 +3,7 @@ import {
   ApiResponse,
   BookingItem,
   CreditLogItem,
+  RegisterRequest,
   ResourceItem,
   SlotItem,
   TokenResponse,
@@ -13,6 +14,10 @@ import {
 export const authApi = {
   login: async (matricNo: string, password: string) => {
     const res = await apiClient.post<ApiResponse<TokenResponse>>('/auth/login', { matricNo, password });
+    return res.data.data;
+  },
+  register: async (payload: RegisterRequest) => {
+    const res = await apiClient.post<ApiResponse<TokenResponse>>('/auth/register', payload);
     return res.data.data;
   },
   me: async () => {
