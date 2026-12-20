@@ -16,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -39,11 +41,29 @@ public class ResourceService {
                 ? resourceRepository.findByStatusOrderByIdDesc("ACTIVE")
                 : resourceRepository.findByResourceTypeAndStatusOrderByIdDesc(type.toUpperCase(), "ACTIVE");
 
-        return resources.stream().map(this::toResourceResponse).toList();
+        if (resources.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> resourceIds = resources.stream().map(Resource::getId).toList();
+        Map<Long, List<SlotResponse>> slotsByResourceId = slotRepository
+                .findByResourceIdInOrderBySlotDateAscStartTimeAsc(resourceIds)
+                .stream()
+                .collect(Collectors.groupingBy(
+                        SlotInventory::getResourceId,
+                        Collectors.mapping(this::toSlotResponse, Collectors.toList())
+                ));
+
+        return resources.stream()
+                .map(r -> toResourceResponse(r, slotsByResourceId.getOrDefault(r.getId(), List.of())))
+                .toList();
     }
 
     @Transactional
     public ResourceResponse createResourceWithSlot(CreateResourceRequest req, Long clubId) {
+        if (!req.endTime().isAfter(req.startTime())) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "End time must be after start time");
+        }
         Resource resource = Resource.builder()
                 .clubId(clubId)
                 .resourceType(req.resourceType().toUpperCase())
@@ -81,12 +101,9 @@ public class ResourceService {
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "Slot not found"));
 
         slotRepository.incrementQuota(slotId, delta);
-        redisTemplate.opsForValue().increment(stockRedisKey(slotId), delta);
 
-        // Publish quota release event so FIFO waitlist entries get promoted automatically
-        for (int i = 0; i < delta; i++) {
-            eventPublisher.publishEvent(new QuotaReleasedEvent(slot.getResourceId(), slotId));
-        }
+        // Publish quota release event so waitlist promotion and Redis sync run after DB commit
+        eventPublisher.publishEvent(new QuotaReleasedEvent(slot.getResourceId(), slotId, delta, null));
 
         SlotInventory refreshed = slotRepository.findById(slotId).orElseThrow();
         return toSlotResponse(refreshed);
@@ -97,6 +114,10 @@ public class ResourceService {
                 .stream()
                 .map(this::toSlotResponse)
                 .toList();
+        return toResourceResponse(r, slots);
+    }
+
+    private ResourceResponse toResourceResponse(Resource r, List<SlotResponse> slots) {
         return new ResourceResponse(
                 r.getId(), r.getClubId(), r.getResourceType(), r.getTitle(),
                 r.getLocation(), r.getMaxPerUser(), r.getMinCredit(),

@@ -28,7 +28,7 @@ public class WaitlistEntry {
     @Builder.Default
     private String status = "WAITING"; // WAITING / PROMOTED / EXPIRED / CANCELLED
 
-    @Column(name = "created_at", nullable = false, updatable = false)
+    @Column(name = "created_at", nullable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();
 }

@@ -34,7 +34,7 @@ public class IdempotentAspect {
             return joinPoint.proceed();
         }
 
-        String redisKey = idempotent.prefix() + idemKey;
+        String redisKey = idempotent.prefix() + request.getMethod() + ":" + request.getRequestURI() + ":" + idemKey;
         Boolean acquired = redisTemplate.opsForValue()
                 .setIfAbsent(redisKey, "LOCKED", Duration.ofSeconds(idempotent.expireSeconds()));
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Clock,
@@ -10,6 +10,7 @@ import {
   Users,
   History,
   Sparkles,
+  Search,
 } from 'lucide-react';
 import { bookingApi, creditApi, resourceApi } from '../api/services';
 import { BookingItem, CreditLogItem, ResourceItem, WaitlistItem } from '../types/api';
@@ -26,22 +27,31 @@ export const StudentPortalPage: React.FC<Props> = ({ notify }) => {
 
   const [activeTab, setActiveTab] = useState<'browse' | 'bookings' | 'credits'>('browse');
   const [selectedType, setSelectedType] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [resources, setResources] = useState<ResourceItem[]>([]);
   const [bookings, setBookings] = useState<BookingItem[]>([]);
   const [waitlist, setWaitlist] = useState<WaitlistItem[]>([]);
   const [creditLogs, setCreditLogs] = useState<CreditLogItem[]>([]);
   const [busySlotId, setBusySlotId] = useState<number | null>(null);
+  const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
 
-  const loadAll = async () => {
+  const loadResources = async (type = selectedType) => {
     try {
-      const [resList, myB, myW, myC] = await Promise.all([
-        resourceApi.list(selectedType),
+      const resList = await resourceApi.list(type);
+      setResources(resList);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : 'Failed to load resources', 'error');
+    }
+  };
+
+  const loadUserActivity = async () => {
+    try {
+      const [myB, myW, myC] = await Promise.all([
         bookingApi.myBookings(),
         bookingApi.myWaitlist(),
         creditApi.myLogs(),
       ]);
-      setResources(resList);
       setBookings(myB);
       setWaitlist(myW);
       setCreditLogs(myC);
@@ -50,9 +60,25 @@ export const StudentPortalPage: React.FC<Props> = ({ notify }) => {
     }
   };
 
+  const loadAll = async () => {
+    await Promise.all([loadResources(selectedType), loadUserActivity()]);
+  };
+
   useEffect(() => {
-    loadAll();
+    loadUserActivity();
+  }, []);
+
+  useEffect(() => {
+    loadResources(selectedType);
   }, [selectedType]);
+
+  const filteredResources = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return resources;
+    return resources.filter(
+      (r) => r.title.toLowerCase().includes(q) || r.location.toLowerCase().includes(q)
+    );
+  }, [resources, searchQuery]);
 
   const handleBook = async (slotId: number) => {
     setBusySlotId(slotId);
@@ -81,12 +107,15 @@ export const StudentPortalPage: React.FC<Props> = ({ notify }) => {
   };
 
   const handleCancel = async (bookingId: number) => {
+    setBusyBookingId(bookingId);
     try {
       await bookingApi.cancel(bookingId);
       notify(t.student.toastCancelled, 'success');
       await Promise.all([loadAll(), refreshProfile()]);
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Cancel failed', 'error');
+    } finally {
+      setBusyBookingId(null);
     }
   };
 
@@ -142,30 +171,42 @@ export const StudentPortalPage: React.FC<Props> = ({ notify }) => {
         {/* TAB 1: Browse Campus Resources */}
         {activeTab === 'browse' && (
             <div>
-              <div className="mb-5 flex flex-wrap gap-2">
-                {categories.map((cat) => (
-                    <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setSelectedType(cat)}
-                        className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                            selectedType === cat
-                                ? 'bg-slate-900 text-white'
-                                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-                        }`}
-                    >
-                      {cat === 'ALL' ? t.common.all : t.common.resourceType[cat]}
-                    </button>
-                ))}
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-2">
+                  {categories.map((cat) => (
+                      <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setSelectedType(cat)}
+                          className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                              selectedType === cat
+                                  ? 'bg-slate-900 text-white'
+                                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                          }`}
+                      >
+                        {cat === 'ALL' ? t.common.all : t.common.resourceType[cat]}
+                      </button>
+                  ))}
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search title or location..."
+                      className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-700 placeholder:text-slate-400 focus:border-rose-800 focus:outline-none"
+                  />
+                </div>
               </div>
 
-              {resources.length === 0 ? (
+              {filteredResources.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">
                     {t.student.noResources}
                   </div>
               ) : (
                   <div className="grid gap-5 md:grid-cols-2">
-                    {resources.map((res) => {
+                    {filteredResources.map((res) => {
                       const lowCredit = (user?.creditScore ?? 100) < res.minCredit;
                       return (
                           <div
@@ -309,11 +350,12 @@ export const StudentPortalPage: React.FC<Props> = ({ notify }) => {
                           {b.status === 'CONFIRMED' && (
                               <button
                                   type="button"
+                                  disabled={busyBookingId === b.id}
                                   onClick={() => handleCancel(b.id)}
-                                  className="inline-flex items-center gap-1 rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                                  className="inline-flex items-center gap-1 rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 <XCircle className="h-3.5 w-3.5" />
-                                {t.student.cancelBooking}
+                                {b.id === busyBookingId ? t.common.loading : t.student.cancelBooking}
                               </button>
                           )}
                         </div>
