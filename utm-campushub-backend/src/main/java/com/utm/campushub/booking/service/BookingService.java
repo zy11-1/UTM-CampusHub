@@ -10,6 +10,7 @@ import com.utm.campushub.booking.repository.BookingRepository;
 import com.utm.campushub.booking.repository.WaitlistRepository;
 import com.utm.campushub.common.exception.BizException;
 import com.utm.campushub.common.response.ErrorCode;
+import com.utm.campushub.identity.security.UserPrincipal;
 import com.utm.campushub.identity.user.User;
 import com.utm.campushub.identity.user.UserRepository;
 import com.utm.campushub.resource.domain.Resource;
@@ -58,7 +59,7 @@ public class BookingService {
         String effectiveIdemKey = (idempotencyKey != null && !idempotencyKey.isBlank())
                 ? idempotencyKey : UUID.randomUUID().toString();
 
-        Optional<Booking> existing = bookingRepository.findByIdempotencyKey(effectiveIdemKey);
+        Optional<Booking> existing = bookingRepository.findByIdempotencyKeyAndUserId(effectiveIdemKey, userId);
         if (existing.isPresent()) {
             return toBookingResponse(existing.get());
         }
@@ -164,9 +165,11 @@ public class BookingService {
     }
 
     @Transactional
-    public BookingResponse checkInByQr(String qrToken) {
+    public BookingResponse checkInByQr(String qrToken, UserPrincipal principal) {
         Booking booking = bookingRepository.findByQrToken(qrToken.trim())
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "Invalid QR verification token"));
+
+        verifyBookingClubAccess(principal, booking.getResourceId());
 
         if (!"CONFIRMED".equals(booking.getStatus())) {
             throw new BizException(ErrorCode.INVALID_BOOKING_STATE,
@@ -187,9 +190,11 @@ public class BookingService {
     }
 
     @Transactional
-    public BookingResponse markNoShow(Long bookingId) {
+    public BookingResponse markNoShow(Long bookingId, UserPrincipal principal) {
         Booking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "Booking not found"));
+
+        verifyBookingClubAccess(principal, booking.getResourceId());
 
         if (!"CONFIRMED".equals(booking.getStatus())) {
             throw new BizException(ErrorCode.INVALID_BOOKING_STATE, "Only CONFIRMED bookings can be marked as NO_SHOW");
@@ -254,8 +259,31 @@ public class BookingService {
         return toBookingResponses(bookingRepository.findByUserIdOrderByCreatedAtDesc(userId));
     }
 
-    public List<BookingResponse> listAllBookings() {
-        return toBookingResponses(bookingRepository.findAllByOrderByCreatedAtDesc());
+    public List<BookingResponse> listAllBookings(UserPrincipal principal) {
+        if ("SUPER_ADMIN".equalsIgnoreCase(principal.getRole())) {
+            return toBookingResponses(bookingRepository.findAllByOrderByCreatedAtDesc());
+        }
+        if (principal.getClubId() == null) {
+            return List.of();
+        }
+        List<Long> clubResourceIds = resourceRepository.findByClubId(principal.getClubId()).stream()
+                .map(Resource::getId)
+                .toList();
+        if (clubResourceIds.isEmpty()) {
+            return List.of();
+        }
+        return toBookingResponses(bookingRepository.findByResourceIdInOrderByCreatedAtDesc(clubResourceIds));
+    }
+
+    private void verifyBookingClubAccess(UserPrincipal principal, Long resourceId) {
+        if ("SUPER_ADMIN".equalsIgnoreCase(principal.getRole())) {
+            return;
+        }
+        Resource resource = resourceRepository.findById(resourceId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "Resource not found"));
+        if (principal.getClubId() == null || !principal.getClubId().equals(resource.getClubId())) {
+            throw new BizException(ErrorCode.FORBIDDEN, "You cannot manage bookings for another club's resource");
+        }
     }
 
     public List<WaitlistResponse> listUserWaitlist(Long userId) {

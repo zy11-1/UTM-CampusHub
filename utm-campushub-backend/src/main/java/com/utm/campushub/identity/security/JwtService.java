@@ -64,4 +64,8 @@ public class JwtService {
     public long getAccessExpMs() {
         return accessExpMs;
     }
+
+    public long getRefreshExpMs() {
+        return refreshExpMs;
+    }
 }

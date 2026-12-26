@@ -49,8 +49,8 @@ public class BookingController {
 
     @GetMapping("/all")
     @PreAuthorize("hasAnyRole('CLUB_ADMIN', 'SUPER_ADMIN')")
-    public ApiResponse<List<BookingResponse>> allBookings() {
-        return ApiResponse.ok(bookingService.listAllBookings());
+    public ApiResponse<List<BookingResponse>> allBookings(@AuthenticationPrincipal UserPrincipal principal) {
+        return ApiResponse.ok(bookingService.listAllBookings(principal));
     }
 
     @PostMapping("/{bookingId}/cancel")
@@ -60,15 +60,21 @@ public class BookingController {
         return ApiResponse.ok("Booking cancelled", bookingService.cancelBooking(principal.getId(), bookingId));
     }
 
-    @PostMapping("/check-in/{qrToken}")
+    @PostMapping("/check-in")
     @PreAuthorize("hasAnyRole('CLUB_ADMIN', 'SUPER_ADMIN')")
-    public ApiResponse<BookingResponse> checkIn(@PathVariable String qrToken) {
-        return ApiResponse.ok("Check-in verified (+2 credit score)", bookingService.checkInByQr(qrToken));
+    public ApiResponse<BookingResponse> checkIn(
+            @Valid @RequestBody CheckInRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ApiResponse.ok("Check-in verified (+2 credit score)",
+                bookingService.checkInByQr(request.qrToken(), principal));
     }
 
     @PostMapping("/{bookingId}/no-show")
     @PreAuthorize("hasAnyRole('CLUB_ADMIN', 'SUPER_ADMIN')")
-    public ApiResponse<BookingResponse> markNoShow(@PathVariable Long bookingId) {
-        return ApiResponse.ok("Marked as NO_SHOW (-15 credit score)", bookingService.markNoShow(bookingId));
+    public ApiResponse<BookingResponse> markNoShow(
+            @PathVariable Long bookingId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ApiResponse.ok("Marked as NO_SHOW (-15 credit score)",
+                bookingService.markNoShow(bookingId, principal));
     }
 }

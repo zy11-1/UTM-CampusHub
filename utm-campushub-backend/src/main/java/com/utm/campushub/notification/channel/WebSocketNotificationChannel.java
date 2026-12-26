@@ -20,7 +20,11 @@ public class WebSocketNotificationChannel implements NotificationChannel {
     public void dispatch(OutboxEvent event) {
         Object userId = event.getPayload().get("userId");
         if (userId != null) {
-            messagingTemplate.convertAndSend("/topic/notifications/" + userId, event.getPayload());
+            messagingTemplate.convertAndSendToUser(
+                    userId.toString(),
+                    "/queue/notifications",
+                    event.getPayload()
+            );
         }
     }
 }

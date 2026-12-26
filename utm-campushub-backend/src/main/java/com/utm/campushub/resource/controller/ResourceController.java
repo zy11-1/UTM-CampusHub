@@ -37,7 +37,8 @@ public class ResourceController {
     @PreAuthorize("hasAnyRole('CLUB_ADMIN', 'SUPER_ADMIN')")
     public ApiResponse<SlotResponse> restockSlot(
             @PathVariable Long slotId,
-            @RequestParam(defaultValue = "1") int delta) {
-        return ApiResponse.ok("Slot quota updated", resourceService.restockSlot(slotId, delta));
+            @RequestParam(defaultValue = "1") int delta,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ApiResponse.ok("Slot quota updated", resourceService.restockSlot(slotId, delta, principal));
     }
 }

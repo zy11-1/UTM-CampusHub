@@ -10,6 +10,7 @@ import com.utm.campushub.booking.repository.BookingRepository;
 import com.utm.campushub.booking.repository.WaitlistRepository;
 import com.utm.campushub.common.exception.BizException;
 import com.utm.campushub.common.response.ErrorCode;
+import com.utm.campushub.identity.security.UserPrincipal;
 import com.utm.campushub.identity.user.User;
 import com.utm.campushub.identity.user.UserRepository;
 import com.utm.campushub.notification.outbox.OutboxEvent;
@@ -146,9 +147,11 @@ class WaitlistAndQuotaConsistencyTest {
 
     @Test
     void restockSlotDefersRedisUpdateAndPublishesSingleBatchEvent() {
+        User admin = User.builder().id(99L).matricNo("ADM001").role("CLUB_ADMIN").clubId(101L).status("ACTIVE").build();
         when(slotRepository.findById(20L)).thenReturn(Optional.of(fullSlot));
+        when(resourceRepository.findById(10L)).thenReturn(Optional.of(sampleResource));
 
-        resourceService.restockSlot(20L, 3);
+        resourceService.restockSlot(20L, 3, new UserPrincipal(admin));
 
         verify(slotRepository).incrementQuota(20L, 3);
         verify(eventPublisher).publishEvent(new QuotaReleasedEvent(10L, 20L, 3, null));

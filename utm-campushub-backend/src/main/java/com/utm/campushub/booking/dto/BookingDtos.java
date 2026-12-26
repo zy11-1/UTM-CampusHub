@@ -1,5 +1,6 @@
 package com.utm.campushub.booking.dto;
 
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
 import java.time.Instant;
@@ -10,6 +11,10 @@ public class BookingDtos {
 
     public record CreateBookingRequest(
             @NotNull Long slotId
+    ) {}
+
+    public record CheckInRequest(
+            @NotBlank(message = "QR token is required") String qrToken
     ) {}
 
     public record BookingResponse(

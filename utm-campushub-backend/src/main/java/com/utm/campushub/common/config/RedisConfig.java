@@ -15,4 +15,12 @@ public class RedisConfig {
         script.setResultType(Long.class);
         return script;
     }
+
+    @Bean
+    public DefaultRedisScript<Long> consumeRefreshTokenScript() {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setLocation(new ClassPathResource("lua/consume_refresh_token.lua"));
+        script.setResultType(Long.class);
+        return script;
+    }
 }

@@ -14,8 +14,9 @@ import java.util.Optional;
 public interface BookingRepository extends JpaRepository<Booking, Long> {
     List<Booking> findByUserIdOrderByCreatedAtDesc(Long userId);
     List<Booking> findAllByOrderByCreatedAtDesc();
+    List<Booking> findByResourceIdInOrderByCreatedAtDesc(Collection<Long> resourceIds);
     Optional<Booking> findByQrToken(String qrToken);
-    Optional<Booking> findByIdempotencyKey(String idempotencyKey);
+    Optional<Booking> findByIdempotencyKeyAndUserId(String idempotencyKey, Long userId);
     long countByUserIdAndSlotIdAndStatusIn(Long userId, Long slotId, Collection<String> statuses);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)

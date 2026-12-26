@@ -53,7 +53,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     try {
-      await authApi.logout();
+      const refreshToken = localStorage.getItem('campushub_refresh_token');
+      await authApi.logout(refreshToken);
     } finally {
       localStorage.removeItem('campushub_access_token');
       localStorage.removeItem('campushub_refresh_token');

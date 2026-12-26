@@ -3,6 +3,7 @@ package com.utm.campushub.resource.service;
 import com.utm.campushub.booking.event.BookingEvents.QuotaReleasedEvent;
 import com.utm.campushub.common.exception.BizException;
 import com.utm.campushub.common.response.ErrorCode;
+import com.utm.campushub.identity.security.UserPrincipal;
 import com.utm.campushub.resource.domain.Resource;
 import com.utm.campushub.resource.domain.SlotInventory;
 import com.utm.campushub.resource.dto.ResourceDtos.*;
@@ -93,12 +94,16 @@ public class ResourceService {
     }
 
     @Transactional
-    public SlotResponse restockSlot(Long slotId, int delta) {
+    public SlotResponse restockSlot(Long slotId, int delta, UserPrincipal principal) {
         if (delta <= 0) {
             throw new BizException(ErrorCode.BAD_REQUEST, "Restock delta must be positive");
         }
         SlotInventory slot = slotRepository.findById(slotId)
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "Slot not found"));
+
+        Resource resource = resourceRepository.findById(slot.getResourceId())
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "Resource not found"));
+        verifyResourceAccess(principal, resource);
 
         slotRepository.incrementQuota(slotId, delta);
 
@@ -107,6 +112,15 @@ public class ResourceService {
 
         SlotInventory refreshed = slotRepository.findById(slotId).orElseThrow();
         return toSlotResponse(refreshed);
+    }
+
+    private void verifyResourceAccess(UserPrincipal principal, Resource resource) {
+        if ("SUPER_ADMIN".equalsIgnoreCase(principal.getRole())) {
+            return;
+        }
+        if (principal.getClubId() == null || !principal.getClubId().equals(resource.getClubId())) {
+            throw new BizException(ErrorCode.FORBIDDEN, "You cannot manage this resource");
+        }
     }
 
     public ResourceResponse toResourceResponse(Resource r) {

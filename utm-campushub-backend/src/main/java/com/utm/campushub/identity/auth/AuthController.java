@@ -31,8 +31,14 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ApiResponse<Void> logout(@RequestHeader(value = "Authorization", required = false) String authHeader) {
-        authService.logout(authHeader);
+    public ApiResponse<Void> logout(
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestHeader(value = "X-Refresh-Token", required = false) String refreshTokenHeader,
+            @RequestBody(required = false) RefreshRequest body) {
+        String refreshToken = (body != null && body.refreshToken() != null && !body.refreshToken().isBlank())
+                ? body.refreshToken()
+                : refreshTokenHeader;
+        authService.logout(authHeader, refreshToken);
         return ApiResponse.ok("Logged out", null);
     }
 

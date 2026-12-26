@@ -47,13 +47,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             String matricNo = claims.getSubject();
             if (matricNo != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-                userRepository.findByMatricNo(matricNo).ifPresent(user -> {
-                    UserPrincipal principal = new UserPrincipal(user);
-                    UsernamePasswordAuthenticationToken auth =
-                            new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
-                    auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                    SecurityContextHolder.getContext().setAuthentication(auth);
-                });
+                userRepository.findByMatricNo(matricNo)
+                        .filter(user -> "ACTIVE".equalsIgnoreCase(user.getStatus()))
+                        .ifPresent(user -> {
+                            UserPrincipal principal = new UserPrincipal(user);
+                            UsernamePasswordAuthenticationToken auth =
+                                    new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
+                            auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                            SecurityContextHolder.getContext().setAuthentication(auth);
+                        });
             }
         } catch (Exception ignored) {
             // Invalid or expired JWT falls through to Security entrypoint

@@ -10,23 +10,31 @@ import com.utm.campushub.identity.user.User;
 import com.utm.campushub.identity.user.UserRepository;
 import io.jsonwebtoken.Claims;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.util.List;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AuthService {
+
+    private static final String REFRESH_KEY_PREFIX = "campushub:jwt:refresh:";
+    private static final String ACCESS_BLACKLIST_PREFIX = "campushub:jwt:blacklist:";
 
     private final UserRepository userRepository;
     private final CreditLogRepository creditLogRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final StringRedisTemplate redisTemplate;
+    private final DefaultRedisScript<Long> consumeRefreshTokenScript;
 
     public TokenResponse login(LoginRequest req) {
         User user = userRepository.findByMatricNo(req.matricNo().trim().toUpperCase())
@@ -35,6 +43,7 @@ public class AuthService {
         if (!passwordEncoder.matches(req.password(), user.getPasswordHash())) {
             throw new BizException(ErrorCode.UNAUTHORIZED, "Invalid matric number or password");
         }
+        assertUserActive(user);
         return issueTokens(user);
     }
 
@@ -77,32 +86,43 @@ public class AuthService {
     }
 
     public TokenResponse refresh(RefreshRequest req) {
+        Claims claims;
         try {
-            Claims claims = jwtService.parseClaims(req.refreshToken());
-            if (!"REFRESH".equals(claims.get("type", String.class))) {
-                throw new BizException(ErrorCode.UNAUTHORIZED, "Invalid refresh token");
-            }
-            User user = userRepository.findByMatricNo(claims.getSubject())
-                    .orElseThrow(() -> new BizException(ErrorCode.UNAUTHORIZED, "User not found"));
-            return issueTokens(user);
+            claims = jwtService.parseClaims(req.refreshToken());
         } catch (Exception ex) {
             throw new BizException(ErrorCode.UNAUTHORIZED, "Refresh token expired or invalid");
         }
+
+        if (!"REFRESH".equals(claims.get("type", String.class))) {
+            throw new BizException(ErrorCode.UNAUTHORIZED, "Invalid refresh token");
+        }
+
+        String jti = claims.getId();
+        if (jti == null || jti.isBlank()) {
+            throw new BizException(ErrorCode.UNAUTHORIZED, "Invalid refresh token");
+        }
+
+        Long consumed = redisTemplate.execute(
+                consumeRefreshTokenScript,
+                List.of(REFRESH_KEY_PREFIX + jti)
+        );
+        if (consumed == null || consumed != 1L) {
+            log.warn("Rejected reused or revoked refresh token jti={} for subject={}", jti, claims.getSubject());
+            throw new BizException(ErrorCode.UNAUTHORIZED, "Refresh token already used or revoked");
+        }
+
+        User user = userRepository.findByMatricNo(claims.getSubject())
+                .orElseThrow(() -> new BizException(ErrorCode.UNAUTHORIZED, "User not found"));
+        assertUserActive(user);
+        return issueTokens(user);
     }
 
-    public void logout(String bearerHeader) {
+    public void logout(String bearerHeader, String refreshToken) {
         if (bearerHeader != null && bearerHeader.startsWith("Bearer ")) {
-            try {
-                Claims claims = jwtService.parseClaims(bearerHeader.substring(7));
-                long ttlMs = claims.getExpiration().getTime() - System.currentTimeMillis();
-                if (ttlMs > 0) {
-                    redisTemplate.opsForValue().set(
-                            "campushub:jwt:blacklist:" + claims.getId(),
-                            "REVOKED",
-                            Duration.ofMillis(ttlMs));
-                }
-            } catch (Exception ignored) {
-            }
+            revokeAccessToken(bearerHeader.substring(7));
+        }
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            revokeRefreshToken(refreshToken.trim());
         }
     }
 
@@ -112,10 +132,55 @@ public class AuthService {
         return toProfile(user);
     }
 
+    private void assertUserActive(User user) {
+        if (!"ACTIVE".equalsIgnoreCase(user.getStatus())) {
+            throw new BizException(ErrorCode.UNAUTHORIZED, "Account is disabled");
+        }
+    }
+
+    private void revokeAccessToken(String token) {
+        try {
+            Claims claims = jwtService.parseClaims(token);
+            long ttlMs = claims.getExpiration().getTime() - System.currentTimeMillis();
+            if (ttlMs > 0 && claims.getId() != null) {
+                redisTemplate.opsForValue().set(
+                        ACCESS_BLACKLIST_PREFIX + claims.getId(),
+                        "REVOKED",
+                        Duration.ofMillis(ttlMs));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void revokeRefreshToken(String refreshToken) {
+        try {
+            Claims claims = jwtService.parseClaims(refreshToken);
+            if ("REFRESH".equals(claims.get("type", String.class)) && claims.getId() != null) {
+                long ttlMs = claims.getExpiration().getTime() - System.currentTimeMillis();
+                if (ttlMs > 0) {
+                    redisTemplate.opsForValue().set(
+                            REFRESH_KEY_PREFIX + claims.getId(),
+                            "REVOKED",
+                            Duration.ofMillis(ttlMs));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private TokenResponse issueTokens(User user) {
+        String accessToken = jwtService.generateAccessToken(user);
+        String refreshToken = jwtService.generateRefreshToken(user);
+        Claims refreshClaims = jwtService.parseClaims(refreshToken);
+        redisTemplate.opsForValue().set(
+                REFRESH_KEY_PREFIX + refreshClaims.getId(),
+                "ACTIVE",
+                Duration.ofMillis(jwtService.getRefreshExpMs())
+        );
+
         return new TokenResponse(
-                jwtService.generateAccessToken(user),
-                jwtService.generateRefreshToken(user),
+                accessToken,
+                refreshToken,
                 jwtService.getAccessExpMs(),
                 toProfile(user)
         );

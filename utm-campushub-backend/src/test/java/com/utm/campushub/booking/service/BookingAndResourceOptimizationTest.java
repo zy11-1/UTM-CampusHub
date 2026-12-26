@@ -7,6 +7,7 @@ import com.utm.campushub.booking.repository.BookingRepository;
 import com.utm.campushub.booking.repository.WaitlistRepository;
 import com.utm.campushub.common.exception.BizException;
 import com.utm.campushub.common.response.ErrorCode;
+import com.utm.campushub.identity.security.UserPrincipal;
 import com.utm.campushub.identity.user.User;
 import com.utm.campushub.identity.user.UserRepository;
 import com.utm.campushub.resource.domain.Resource;
@@ -124,12 +125,30 @@ class BookingAndResourceOptimizationTest {
 
     @Test
     void checkInFailsWhenConcurrentTransitionAlreadyChangedStatus() {
+        User admin = User.builder().id(99L).matricNo("ADM001").role("CLUB_ADMIN").clubId(101L).status("ACTIVE").build();
+        UserPrincipal principal = new UserPrincipal(admin);
+        Resource res = Resource.builder().id(1L).clubId(101L).title("Court 1").build();
         Booking booking = Booking.builder().id(100L).bookingNo("BK1").userId(5L).resourceId(1L).slotId(11L).status("CONFIRMED").qrToken("QR-1").build();
         when(bookingRepository.findByQrToken("QR-1")).thenReturn(Optional.of(booking));
+        when(resourceRepository.findById(1L)).thenReturn(Optional.of(res));
         when(bookingRepository.checkInIfConfirmed(eq(100L), any(Instant.class))).thenReturn(0);
 
-        BizException ex = assertThrows(BizException.class, () -> bookingService.checkInByQr("QR-1"));
+        BizException ex = assertThrows(BizException.class, () -> bookingService.checkInByQr("QR-1", principal));
         assertEquals(ErrorCode.INVALID_BOOKING_STATE, ex.getErrorCode());
         verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void checkInRejectsClubAdminFromDifferentClub() {
+        User otherAdmin = User.builder().id(98L).matricNo("ADM002").role("CLUB_ADMIN").clubId(202L).status("ACTIVE").build();
+        UserPrincipal principal = new UserPrincipal(otherAdmin);
+        Resource res = Resource.builder().id(1L).clubId(101L).title("Court 1").build();
+        Booking booking = Booking.builder().id(100L).bookingNo("BK1").userId(5L).resourceId(1L).slotId(11L).status("CONFIRMED").qrToken("QR-1").build();
+        when(bookingRepository.findByQrToken("QR-1")).thenReturn(Optional.of(booking));
+        when(resourceRepository.findById(1L)).thenReturn(Optional.of(res));
+
+        BizException ex = assertThrows(BizException.class, () -> bookingService.checkInByQr("QR-1", principal));
+        assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
+        verify(bookingRepository, never()).checkInIfConfirmed(anyLong(), any());
     }
 }

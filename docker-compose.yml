@@ -3,15 +3,15 @@ services:
     image: postgres:16-alpine
     container_name: campushub-postgres
     environment:
-      POSTGRES_DB: campushub
-      POSTGRES_USER: utm_admin
-      POSTGRES_PASSWORD: utm_secret_password
+      POSTGRES_DB: ${POSTGRES_DB:-campushub}
+      POSTGRES_USER: ${DB_USERNAME:-utm_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-utm_secret_password}
     ports:
       - "5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U utm_admin -d campushub"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-utm_admin} -d ${POSTGRES_DB:-campushub}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -27,16 +27,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-
-  rabbitmq:
-    image: rabbitmq:3.13-management-alpine
-    container_name: campushub-rabbitmq
-    environment:
-      RABBITMQ_DEFAULT_USER: utm_admin
-      RABBITMQ_DEFAULT_PASS: utm_secret_password
-    ports:
-      - "5672:5672"
-      - "15672:15672"
 
 volumes:
   pg_data:

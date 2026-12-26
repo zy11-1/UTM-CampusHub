@@ -24,8 +24,8 @@ export const authApi = {
     const res = await apiClient.get<ApiResponse<UserProfile>>('/auth/me');
     return res.data.data;
   },
-  logout: async () => {
-    await apiClient.post('/auth/logout');
+  logout: async (refreshToken?: string | null) => {
+    await apiClient.post('/auth/logout', refreshToken ? { refreshToken } : undefined);
   }
 };
 
@@ -85,7 +85,7 @@ export const bookingApi = {
     return res.data.data;
   },
   checkInByQr: async (qrToken: string) => {
-    const res = await apiClient.post<ApiResponse<BookingItem>>(`/bookings/check-in/${encodeURIComponent(qrToken)}`);
+    const res = await apiClient.post<ApiResponse<BookingItem>>('/bookings/check-in', { qrToken });
     return res.data.data;
   },
   markNoShow: async (bookingId: number) => {
